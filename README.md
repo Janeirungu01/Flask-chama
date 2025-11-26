@@ -85,3 +85,39 @@ If you'd like, I can:
 - Add unit tests for the USSD flows.
 - Add Dockerfile or a simple deployment guide.
 - Implement SMS/Push notifications for loan approvals using Africa's Talking SDK.
+
+Database migrations (Flask-Migrate)
+---------------------------------
+This project now includes `Flask-Migrate` support. To create and apply migrations locally:
+
+PowerShell (after activating venv):
+
+```powershell
+pip install -r requirements.txt
+# Set FLASK_APP to the app module
+$env:FLASK_APP = 'app.py'
+
+# Initialize migrations (only once)
+flask db init
+
+# Create a migration after model changes
+flask db migrate -m "Add user name"
+
+# Apply migrations to the database
+flask db upgrade
+```
+
+Notes:
+- If you already have a local `database.db` and want migrations to take effect cleanly during development, either run `flask db migrate`/`upgrade` or delete `database.db` to recreate tables from models (loses data).
+- For production use a real RDBMS (Postgres/MySQL) and a proper migration/deployment workflow.
+
+Test sending SMS manually
+-------------------------
+Use the helper script `send_sms_test.py` to send a test SMS message using the configured Africa's Talking credentials:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python send_sms_test.py "+254700000000" "Thank you for creating an account with us. We value your future"
+```
+
+Check console output for success/failure and the Africa's Talking dashboard for delivery and logs.

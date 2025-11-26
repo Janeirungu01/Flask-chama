@@ -3,6 +3,7 @@ from flask_sqlalchemy import SQLAlchemy
 import os
 from datetime import datetime
 from dotenv import load_dotenv
+from flask_migrate import Migrate
 
 # Africa's Talking SDK (optional)
 try:
@@ -16,6 +17,7 @@ app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///' + os.path.join(BASE_DIR, 'd
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 db = SQLAlchemy(app)
+migrate = Migrate(app, db)
 
 # Load environment variables
 load_dotenv()
@@ -57,6 +59,7 @@ def send_sms(to_phone, message):
 class User(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     phone = db.Column(db.String(50), unique=True, nullable=False)
+    name = db.Column(db.String(100), nullable=True)
     total_contributions = db.Column(db.Float, default=0.0)
     outstanding_loan = db.Column(db.Float, default=0.0)
 
@@ -116,7 +119,8 @@ def ussd():
         response += '1. Make contribution\n'
         response += '2. Check balance\n'
         response += '3. Request loan\n'
-        response += '4. Repay loan'
+        response += '4. Repay loan\n'
+        response += '5. Create account'
         return Response(response, mimetype='text/plain')
 
     choice = parts[0]
@@ -198,6 +202,33 @@ def ussd():
             response = 'END You have no outstanding loan.'
             return Response(response, mimetype='text/plain')
 
+    # 5. Create account
+    if choice == '5':
+        # flow: 5 -> prompt name, or 5*Name to submit
+        if len(parts) == 1 or parts[1] == '':
+            response = 'CON Enter your full name to create an account'
+            return Response(response, mimetype='text/plain')
+        else:
+            name = parts[1].strip()
+            if not name:
+                response = 'END Invalid name. Session ended.'
+                return Response(response, mimetype='text/plain')
+
+            # update or create user record with name
+            user.name = name
+            db.session.add(user)
+            db.session.commit()
+
+            # Send welcome SMS
+            try:
+                sms_msg = 'Thank you for creating an account with us. We value your future.'
+                send_sms(phone, sms_msg)
+            except Exception:
+                pass
+
+            response = f'END Account created for {name}. A welcome message has been sent to {phone}.'
+            return Response(response, mimetype='text/plain')
+
         if len(parts) == 1 or parts[1] == '':
             response = f'CON Your outstanding loan is {format_money(user.outstanding_loan)}\nEnter repayment amount'
             return Response(response, mimetype='text/plain')
@@ -236,6 +267,36 @@ def ussd():
     # Unknown option
     response = 'END Invalid option. Session ended.'
     return Response(response, mimetype='text/plain')
+
+
+@app.route('/exit', methods=['POST'])
+def exit_app():
+    """Shutdown the development server. Protect with ADMIN_EXIT_TOKEN in environment."""
+    # Token may be sent as form param `token` or header `X-Exit-Token`
+    req_token = request.values.get('token') or request.headers.get('X-Exit-Token')
+    admin_token = os.environ.get('ADMIN_EXIT_TOKEN')
+    if not admin_token:
+        return Response('Exit token not configured on server.', status=403)
+    if not req_token or req_token != admin_token:
+        return Response('Unauthorized', status=401)
+
+    shutdown = request.environ.get('werkzeug.server.shutdown')
+    if shutdown is None:
+        # If not running under the Werkzeug server (gunicorn/uvicorn), try os._exit
+        try:
+            resp = Response('Server shutting down (forced).', status=200)
+            def _exit_later():
+                import time
+                time.sleep(0.5)
+                os._exit(0)
+            import threading
+            threading.Thread(target=_exit_later).start()
+            return resp
+        except Exception:
+            return Response('Unable to shut down server.', status=500)
+
+    shutdown()
+    return Response('Server shutting down...', status=200)
 
 
 if __name__ == '__main__':
